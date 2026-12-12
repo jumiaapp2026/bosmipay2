@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Bosmi STK Bot</title>
+  <style>
+    :root { color-scheme: dark; font-family: system-ui, sans-serif; }
+    body { max-width: 680px; margin: 2rem auto; padding: 0 1rem; background: #111317; color: #e8ecf1; }
+    label { display: block; margin-top: .65rem; margin-bottom: .25rem; font-size: .9rem; color: #cbd5e1; }
+    textarea, input { width: 100%; box-sizing: border-box; background: #1a1e25; color: #fff; border: 1px solid #2e3542; border-radius: 6px; padding: .65rem; font: inherit; }
+    textarea { min-height: 150px; font-family: ui-monospace, monospace; }
+    .row { display: flex; gap: .75rem; align-items: end; margin: .75rem 0 1rem; flex-wrap: wrap; }
+    .row > div { flex: 1; min-width: 160px; }
+    button { padding: .65rem 1.1rem; border: 0; border-radius: 6px; font: inherit; font-weight: 600; cursor: pointer; }
+    #start { background: #22c55e; color: #081c0f; }
+    #stop { background: #ef4444; color: #fff; }
+    #meta { margin: .75rem 0; color: #9aa4b2; font-size: .92rem; }
+    .hint { color: #7c8798; font-size: .8rem; margin-top: .2rem; }
+    pre { background: #1a1e25; border: 1px solid #2e3542; border-radius: 6px; padding: .75rem; overflow-x: auto; font-size: .82rem; }
+  </style>
+</head>
+<body>
+  <h2>Bosmi STK Queue</h2>
+  <label for="phones">Numbers (one per line, or comma-separated — accepts 07..., 01..., 254...)</label>
+  <textarea id="phones" placeholder="0712345678&#10;254722000111"></textarea>
+
+  <div class="row">
+    <div>
+      <label for="amount">Amount (KES)</label>
+      <input id="amount" type="number" min="1" step="1" value="100" />
+    </div>
+    <div>
+      <label for="reference">Reference (optional)</label>
+      <input id="reference" type="text" placeholder="TEST{i} or ORDER001" />
+      <div class="hint">Supports {i} and {phone}; blank uses EXTRA_JSON</div>
+    </div>
+  </div>
+
+  <div>
+    <label for="callback_url">Callback URL (optional)</label>
+    <input id="callback_url" type="url" placeholder="Leave blank to use EXTRA_JSON or /callback" />
+  </div>
+
+  <div class="row">
+    <button id="start" type="button">Start (4s gap)</button>
+    <button id="stop" type="button">Stop</button>
+  </div>
+
+  <div id="meta">Idle</div>
+  <pre id="feed">No requests yet.</pre>
+
+  <script>
+    const phonesEl = document.getElementById("phones");
+    const amountEl = document.getElementById("amount");
+    const refEl = document.getElementById("reference");
+    const cbEl = document.getElementById("callback_url");
+    const metaEl = document.getElementById("meta");
+    const feedEl = document.getElementById("feed");
+
+    document.getElementById("start").addEventListener("click", async () => {
+      const res = await fetch("/api/enqueue", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          phones: phonesEl.value,
+          amount: amountEl.value,
+          reference: refEl.value,
+          callback_url: cbEl.value,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        metaEl.textContent = data.error || "Request rejected";
+        return;
+      }
+      const bad = data.invalid?.length ? ` | skipped invalid: ${data.invalid.join(", ")}` : "";
+      metaEl.textContent = `Queued ${data.accepted} (${data.intervalMs / 1000}s gap)${bad}`;
+      refresh();
+    });
+
+    document.getElementById("stop").addEventListener("click", async () => {
+      await fetch("/api/stop", { method: "POST" });
+      refresh();
+    });
+
+    async function refresh() {
+      try {
+        const res = await fetch("/api/status");
+        const s = await res.json();
+        metaEl.textContent =
+          `Batch #${s.batchId ?? "-"} | ${s.running ? "RUNNING" : "IDLE"} | ` +
+          `done ${s.done}/${s.total} | ok ${s.ok} | fail ${s.failed} | queued ${s.queued}`;
+        feedEl.textContent = s.recent.length
+          ? s.recent.map((r) => `[${r.index}/${r.total}] ${r.phone} KES ${r.amount} -> ${r.status} ${r.body}`).join("\n")
+          : "No requests yet.";
+      } catch {
+        metaEl.textContent = "Status check failed";
+      }
+    }
+
+    refresh();
+    setInterval(refresh, 2000);
+  </script>
+</body>
+</html>

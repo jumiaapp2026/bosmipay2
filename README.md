@@ -1,1 +1,1 @@
-# bosmipay2
+# bosmipay
